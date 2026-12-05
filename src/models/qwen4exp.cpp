@@ -682,7 +682,10 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
                 build_lora_mm(layer.nextn.eh_proj,   e_norm),
                 build_lora_mm(layer.nextn.fc_hidden, h_norm));
     } else {
-        res_hc = build_lora_mm(layer.nextn.eh_proj, ggml_concat(ctx0, e_norm, h_norm, 0));
+        // one matmul over all hc*n_tokens rows: a 3D input runs as n_tokens matmuls of hc columns each
+        ggml_tensor * eh_in = ggml_concat(ctx0, e_norm, h_norm, 0); // [2*n_embd, hc, n_tokens]
+        res_hc = build_lora_mm(layer.nextn.eh_proj, ggml_reshape_2d(ctx0, eh_in, 2*n_embd, hc*n_tokens));
+        res_hc = ggml_reshape_3d(ctx0, res_hc, n_embd, hc, n_tokens);
     }
     cb(res_hc, "mtp_eh_proj", il);
 
