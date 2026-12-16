@@ -38,6 +38,10 @@ LLAMA_API bool llama_arch_supports_save(llm_arch arch);
 // true if the context keeps a per-token recurrent snapshot ring, so rollbacks can go deeper than the last ubatch
 LLAMA_API bool llama_memory_rs_ring_active(const struct llama_context * ctx);
 
+// Make the layer inputs enabled with llama_set_embeddings_layer_inp() read the input of the layer's attention
+// instead of the layer input. Returns false if the model has no such tap (only hyper-connection models do).
+LLAMA_API bool llama_set_embeddings_layer_inp_attn(struct llama_context * ctx, bool value);
+
 // Reserve a new compute graph. It is valid until the next call to llama_graph_reserve.
 LLAMA_API struct ggml_cgraph * llama_graph_reserve(
         struct llama_context * ctx,
