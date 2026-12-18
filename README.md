@@ -1,4 +1,7 @@
 <!-- fork banner -->
+> **`lycaos/mx-llama.cpp` (`gfx906`)** — surgical fork of [`mxxm-t/mx-llama.cpp`](https://github.com/mxxm-t/mx-llama.cpp) (`557a6068f`) adding **`Qwen4` (`qwen4exp`) + MTP + DFlash2 + Vision** and fixing **`LLAMA_PLE_SHARD=1` on `Q8_0` / K-quants / float** (`getrows.cu`) on ROCm 7.2.1 (`gfx906`).
+> Container image: **`ghcr.io/lycaos/mx-llama.cpp:gfx906`** — Details & update workflow: **[QWEN4-GFX906.md](QWEN4-GFX906.md)**
+
 > **mx-llama.cpp** - a fork of llama.cpp for multi-GPU inference. Backend-generic,
 > kernel tuning for AMD gfx906 (MI50).
 > Images: **[mxxm/mx-llama.cpp](https://hub.docker.com/r/mxxm/mx-llama.cpp)**
