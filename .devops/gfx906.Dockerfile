@@ -16,6 +16,7 @@ WORKDIR /src
 COPY . /src
 
 ENV HF_UI_VERSION=b12500
+ARG BUILD_JOBS=""
 
 RUN HIPCXX="$(hipconfig -l)/clang" HIP_PATH="$(hipconfig -R)" \
     cmake -S . -B build \
@@ -29,14 +30,25 @@ RUN HIPCXX="$(hipconfig -l)/clang" HIP_PATH="$(hipconfig -R)" \
       -DCMAKE_BUILD_TYPE=Release \
       -DHIP_COMPILER=clang \
       -DCMAKE_CXX_FLAGS="-O3 -Wno-unused-command-line-argument" \
-    && cmake --build build --config Release -j"$(nproc)" \
+    && cmake --build build --config Release -j"${BUILD_JOBS:-$(nproc)}" \
     && cmake --install build
 
 FROM ${MXXM_RUNTIME_IMAGE}
 
-ARG GIT_COMMIT=qwen4-gfx906
-LABEL org.opencontainers.image.revision=${GIT_COMMIT} \
-      com.mxxm.git-branch="qwen4-gfx906"
+ARG GIT_COMMIT=gfx906
+ARG GIT_COMMIT_FULL=gfx906
+ARG GIT_BRANCH=gfx906
+ARG BUILT_AT=""
+LABEL org.opencontainers.image.source="https://github.com/lycaos/mx-llama.cpp" \
+      org.opencontainers.image.title="mx-llama.cpp" \
+      org.opencontainers.image.description="Performance-tuned llama.cpp for AMD gfx906 (MI50/MI60), multi-GPU -tps + Qwen4 & LLAMA_PLE_SHARD Q8_0 fix" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.revision="${GIT_COMMIT}" \
+      built.at="${BUILT_AT}" \
+      com.mxxm.git-branch="${GIT_BRANCH}" \
+      mxxm.base.commit="557a6068f4c5c8fb0ba9982d2a912eeeb2dcaa08" \
+      upstream.commit="${GIT_COMMIT_FULL}" \
+      upstream.repo="https://github.com/lycaos/mx-llama.cpp.git"
 
 RUN rm -f /usr/local/bin/llama-* \
           /usr/local/lib/libggml* \
