@@ -1187,13 +1187,29 @@ protected:
         // the hidden state the draft was trained on: the layer input (default) or the attention input
         {
             char tap[32] = {};
-            if (llama_model_meta_val_str(model_dft, "dflash.target_feature_tap", tap, sizeof(tap)) >= 0 &&
-                std::strcmp(tap, "layer_input") != 0) {
-                if (std::strcmp(tap, "attn_input") != 0) {
-                    throw std::runtime_error(std::string("DFlash: unknown target_feature_tap: ") + tap);
+            const int32_t has_tap = llama_model_meta_val_str(model_dft, "dflash.target_feature_tap", tap, sizeof(tap));
+            if (has_tap >= 0) {
+                if (std::strcmp(tap, "layer_input") != 0) {
+                    if (std::strcmp(tap, "attn_input") != 0) {
+                        throw std::runtime_error(std::string("DFlash: unknown target_feature_tap: ") + tap);
+                    }
+                    if (!llama_set_embeddings_layer_inp_attn(ctx_tgt, true)) {
+                        throw std::runtime_error("DFlash: the draft reads the attention input, which this target does not expose");
+                    }
                 }
-                if (!llama_set_embeddings_layer_inp_attn(ctx_tgt, true)) {
-                    throw std::runtime_error("DFlash: the draft reads the attention input, which this target does not expose");
+            } else {
+                // Pre-#33695 Qwen4-35B-A3B DFlash2 GGUFs omit dflash.target_feature_tap but were trained on attn_input
+                // (whereas 48-layer Qwen3.8-Flash-Next drafts use layer_input).
+                const llama_model * model_tgt = llama_get_model(ctx_tgt);
+                char arch_tgt[32] = {};
+                if (model_tgt &&
+                    llama_model_meta_val_str(model_tgt, "general.architecture", arch_tgt, sizeof(arch_tgt)) >= 0 &&
+                    std::strcmp(arch_tgt, "qwen4exp") == 0 &&
+                    llama_model_n_layer(model_tgt) == 40) {
+                    if (!llama_set_embeddings_layer_inp_attn(ctx_tgt, true)) {
+                        throw std::runtime_error("DFlash: failed to enable attention-input tap on qwen4exp target");
+                    }
+                    LOG_INF("%s: DFlash 'dflash.target_feature_tap' absent on 40-layer qwen4exp target; defaulting to 'attn_input'\n", __func__);
                 }
             }
         }
