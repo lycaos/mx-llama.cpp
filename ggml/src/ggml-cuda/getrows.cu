@@ -11,7 +11,8 @@ static __global__ void k_get_rows(
         /*const int64_t ne10,*/ const int64_t ne11, const uint3 ne12_fdv, /*const int64_t ne13,*/
         /*const size_t s0,*/ const size_t s1, const size_t s2, const size_t s3,
         /*const size_t nb00,*/ const size_t nb01, const size_t nb02, const size_t nb03,
-        const size_t s10, const size_t s11, const size_t s12/*, const size_t s13*/) {
+        const size_t s10, const size_t s11, const size_t s12/*, const size_t s13*/,
+        const int64_t row_lo, const int64_t n_rows) {
 
     ggml_cuda_pdl_sync();
     for (int64_t z = blockIdx.z; z < ne11*(int64_t)ne12_fdv.z; z += gridDim.z) {
@@ -22,15 +23,26 @@ static __global__ void k_get_rows(
             const int i11 =  dm.x;
             const int i12 =  dm.y;
 
-            const int i01 = src1[i10*s10 + i11*s11 + i12*s12];
+            const int i01g = src1[i10*s10 + i11*s11 + i12*s12];
 
             dst_t * dst_row = dst + i10*s1 + i11*s2 + i12*s3;
-            const void * src0_row = (const char *) src0 + i01*nb01 + i11*nb02 + i12*nb03;
 
             const int ib   =  i00/qk;      // block index
             const int iqs  = (i00%qk)/qr;  // quant index
             const int iybs = i00 - i00%qk; // dst block start index
             const int y_offset = qr == 1 ? 1 : qk/2;
+
+            int64_t i01 = i01g;
+            if (n_rows > 0) {
+                i01 = (int64_t) i01g - row_lo;
+                if (i01 < 0 || i01 >= n_rows) {
+                    dst_row[iybs + iqs + 0]        = ggml_cuda_cast<dst_t>(0.0f);
+                    dst_row[iybs + iqs + y_offset] = ggml_cuda_cast<dst_t>(0.0f);
+                    continue;
+                }
+            }
+
+            const void * src0_row = (const char *) src0 + (size_t)i01*nb01 + i11*nb02 + i12*nb03;
 
             // dequantize
             float2 v;
@@ -49,7 +61,8 @@ static __global__ void k_get_rows_kq(
         /*const int64_t ne10,*/ const int64_t ne11, const uint3 ne12_fdv, /*const int64_t ne13,*/
         /*const size_t s0,*/ const size_t s1, const size_t s2, const size_t s3,
         /*const size_t nb00,*/ const size_t nb01, const size_t nb02, const size_t nb03,
-        const size_t s10, const size_t s11, const size_t s12/*, const size_t s13*/) {
+        const size_t s10, const size_t s11, const size_t s12/*, const size_t s13*/,
+        const int64_t row_lo, const int64_t n_rows) {
 
     ggml_cuda_pdl_sync();
     const int64_t nsb = ne00/QK_K; // super-blocks per row
@@ -60,10 +73,24 @@ static __global__ void k_get_rows_kq(
         const int i11 = dm.x;
         const int i12 = dm.y;
 
-        const int i01 = src1[i10*s10 + i11*s11 + i12*s12];
+        const int i01g = src1[i10*s10 + i11*s11 + i12*s12];
 
         dst_t * dst_row = dst + i10*s1 + i11*s2 + i12*s3;
-        const void * src0_row = (const char *) src0 + i01*nb01 + i11*nb02 + i12*nb03;
+
+        int64_t i01 = i01g;
+        if (n_rows > 0) {
+            i01 = (int64_t) i01g - row_lo;
+            if (i01 < 0 || i01 >= n_rows) {
+                for (int64_t ib = blockIdx.y; ib < nsb; ib += gridDim.y) {
+                    for (int64_t i = threadIdx.x; i < QK_K; i += blockDim.x) {
+                        dst_row[ib*QK_K + i] = ggml_cuda_cast<dst_t, float>(0.0f);
+                    }
+                }
+                continue;
+            }
+        }
+
+        const void * src0_row = (const char *) src0 + (size_t)i01*nb01 + i11*nb02 + i12*nb03;
 
         for (int64_t ib = blockIdx.y; ib < nsb; ib += gridDim.y) {
             dequantize_kq(src0_row, ib, dst_row + ib*QK_K, threadIdx.x);
@@ -78,7 +105,8 @@ static __global__ void k_get_rows_float(
         /*const int64_t ne10,*/ const int64_t ne11, const uint3 ne12_fdv, /*const int64_t ne13,*/
         /*const size_t s0,*/ const size_t s1, const size_t s2, const size_t s3,
         /*const size_t nb00,*/ const size_t nb01, const size_t nb02, const size_t nb03,
-        const size_t s10, const size_t s11, const size_t s12/*, const size_t s13*/) {
+        const size_t s10, const size_t s11, const size_t s12/*, const size_t s13*/,
+        const int64_t row_lo, const int64_t n_rows) {
 
     ggml_cuda_pdl_lc();
     const src0_t  * GGML_CUDA_RESTRICT src0 = src0_ptr;
@@ -92,10 +120,22 @@ static __global__ void k_get_rows_float(
         const int i11 = dm.x;
         const int i12 = dm.y;
 
-        const int i01 = src1[i10*s10 + i11*s11 + i12*s12];
+        const int i01g = src1[i10*s10 + i11*s11 + i12*s12];
 
         dst_t * GGML_CUDA_RESTRICT dst_row = dst + i10*s1 + i11*s2 + i12*s3;
-        const src0_t * GGML_CUDA_RESTRICT src0_row = (const src0_t *)((const char *) src0 + i01*nb01 + i11*nb02 + i12*nb03);
+
+        int64_t i01 = i01g;
+        if (n_rows > 0) {
+            i01 = (int64_t) i01g - row_lo;
+            if (i01 < 0 || i01 >= n_rows) {
+                for (int64_t i00 = blockIdx.y*blockDim.x + threadIdx.x; i00 < ne00; i00 += gridDim.y*blockDim.x) {
+                    dst_row[i00] = ggml_cuda_cast<dst_t>(0.0f);
+                }
+                continue;
+            }
+        }
+
+        const src0_t * GGML_CUDA_RESTRICT src0_row = (const src0_t *)((const char *) src0 + (size_t)i01*nb01 + i11*nb02 + i12*nb03);
 
         for (int64_t i00 = blockIdx.y*blockDim.x + threadIdx.x; i00 < ne00; i00 += gridDim.y*blockDim.x) {
             dst_row[i00] = ggml_cuda_cast<dst_t>(src0_row[i00]);
@@ -164,7 +204,7 @@ static void get_rows_cuda_q(
         const int64_t ne00, const size_t nb01, const size_t nb02, const size_t nb03,
         const int64_t ne10, const int64_t ne11, const int64_t ne12, const size_t nb10, const size_t nb11, const size_t nb12,
         const size_t nb1, const size_t nb2, const size_t nb3,
-        cudaStream_t stream) {
+        cudaStream_t stream, const int64_t row_lo = 0, const int64_t n_rows = 0) {
     const dim3 block_dims(CUDA_GET_ROWS_BLOCK_SIZE, 1, 1);
     const int block_num_y = (ne00 + 2*CUDA_GET_ROWS_BLOCK_SIZE - 1) / (2*CUDA_GET_ROWS_BLOCK_SIZE);
     const dim3 block_nums(ne10, MIN(block_num_y, UINT16_MAX), MIN(ne11*ne12, UINT16_MAX));
@@ -192,7 +232,8 @@ static void get_rows_cuda_q(
         /*ne10,*/ ne11, ne12_fdv, /*ne13,*/
         /* s0,*/ s1, s2, s3,
         /* nb00,*/ nb01, nb02, nb03,
-        s10, s11, s12/*, s13*/);
+        s10, s11, s12/*, s13*/,
+        row_lo, n_rows);
 }
 
 template<int block_dim, typename dst_t, dequantize_kq_t<dst_t> dequantize_kq>
@@ -201,7 +242,7 @@ static void get_rows_cuda_kq(
         const int64_t ne00, const size_t nb01, const size_t nb02, const size_t nb03,
         const int64_t ne10, const int64_t ne11, const int64_t ne12, const size_t nb10, const size_t nb11, const size_t nb12,
         const size_t nb1, const size_t nb2, const size_t nb3,
-        cudaStream_t stream) {
+        cudaStream_t stream, const int64_t row_lo = 0, const int64_t n_rows = 0) {
     GGML_ASSERT(ne00 % QK_K == 0);
     const int64_t nsb = ne00/QK_K;
 
@@ -229,7 +270,8 @@ static void get_rows_cuda_kq(
         /*ne10,*/ ne11, ne12_fdv, /*ne13,*/
         /* s0,*/ s1, s2, s3,
         /* nb00,*/ nb01, nb02, nb03,
-        s10, s11, s12/*, s13*/);
+        s10, s11, s12/*, s13*/,
+        row_lo, n_rows);
 }
 
 // get_rows for rows that are a whole number of native 32-value blocks but not a whole
@@ -263,15 +305,18 @@ static __global__ void k_get_rows_kq_n(
         // Sharded table: indices stay global while this device holds only
         // [row_lo, row_lo+n_rows). Rows owned by another device contribute zero, so
         // the per-device results sum to the whole gather under the reduce.
-        const int i01 = i01g - row_lo;
-        if (i01 < 0 || i01 >= n_rows) {
-            for (int64_t i = threadIdx.x; i < ne00; i += blockDim.x) {
-                dst_row[i] = ggml_cuda_cast<dst_t, float>(0.0f);
+        int64_t i01 = i01g;
+        if (n_rows > 0) {
+            i01 = (int64_t) i01g - row_lo;
+            if (i01 < 0 || i01 >= n_rows) {
+                for (int64_t i = blockIdx.y*blockDim.x + threadIdx.x; i < ne00; i += gridDim.y*blockDim.x) {
+                    dst_row[i] = ggml_cuda_cast<dst_t, float>(0.0f);
+                }
+                continue;
             }
-            continue;
         }
 
-        const void * src0_row = (const char *) src0 + i01*nb01 + i11*nb02 + i12*nb03;
+        const void * src0_row = (const char *) src0 + (size_t)i01*nb01 + i11*nb02 + i12*nb03;
 
         for (int64_t ib = blockIdx.y; ib < nsb; ib += gridDim.y) {
             const int n_sub = (int) MIN((int64_t) sub_per_sb, n_sub_row - ib*sub_per_sb);
@@ -315,7 +360,7 @@ static void get_rows_cuda_float(
         const int64_t ne00, const size_t nb01, const size_t nb02, const size_t nb03,
         const int64_t ne10, const int64_t ne11, const int64_t ne12, const size_t nb10, const size_t nb11, const size_t nb12,
         const size_t nb1, const size_t nb2, const size_t nb3,
-        cudaStream_t stream) {
+        cudaStream_t stream, const int64_t row_lo = 0, const int64_t n_rows = 0) {
     const dim3 block_dims(CUDA_GET_ROWS_BLOCK_SIZE, 1, 1);
 
     // strides in elements
@@ -338,7 +383,7 @@ static void get_rows_cuda_float(
         const int64_t ne00v = ne00 / VEC;
         const int64_t vec_block_num_y = (ne00v + CUDA_GET_ROWS_BLOCK_SIZE - 1) / CUDA_GET_ROWS_BLOCK_SIZE;
         const bool enough_blocks = vec_block_num_y * ne10 * ne11 * ne12 >= 128;
-        const bool can_vec = VEC > 1 && enough_blocks &&
+        const bool can_vec = n_rows == 0 && VEC > 1 && enough_blocks &&
             (ne00 % VEC == 0) &&
             (nb01 % 16 == 0) && (nb02 % 16 == 0) && (nb03 % 16 == 0) &&
             (nb1  % 16 == 0) && (nb2  % 16 == 0) && (nb3  % 16 == 0) &&
@@ -368,7 +413,8 @@ static void get_rows_cuda_float(
         /*ne10,*/ ne11, ne12_fdv, /*ne13,*/
         /* s0,*/ s1, s2, s3,
         /* nb00,*/ nb01, nb02, nb03,
-        s10, s11, s12/*, s13*/);
+        s10, s11, s12/*, s13*/,
+        row_lo, n_rows);
 }
 
 template <typename dst_t>
@@ -381,106 +427,106 @@ static void ggml_cuda_get_rows_switch_src0_type(
     switch (src0_type) {
         case GGML_TYPE_F16:
             get_rows_cuda_float((const half *) src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_F32:
             get_rows_cuda_float((const float *) src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_I32:
             get_rows_cuda_float((const int32_t *) src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_BF16:
             get_rows_cuda_float((const nv_bfloat16 *) src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_F8_E4M3:
             get_rows_cuda_float((const ggml_fp8_e4m3_t *) src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_Q1_0:
             get_rows_cuda_q<QK1_0, QR1_0, dequantize_q1_0>(src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_Q2_0:
             get_rows_cuda_q<QK2_0, QR2_0, dequantize_q2_0>(src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_Q4_0:
             get_rows_cuda_q<QK4_0, QR4_0, dequantize_q4_0>(src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_Q4_1:
             get_rows_cuda_q<QK4_1, QR4_1, dequantize_q4_1>(src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_Q5_0:
             get_rows_cuda_q<QK5_0, QR5_0, dequantize_q5_0>(src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_Q5_1:
             get_rows_cuda_q<QK5_1, QR5_1, dequantize_q5_1>(src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_Q8_0:
             get_rows_cuda_q<QK8_0, QR8_0, dequantize_q8_0>(src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_Q2_K:
             get_rows_cuda_kq<64, dst_t, dequantize_q2_K<dst_t>>(src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_Q3_K:
             get_rows_cuda_kq<64, dst_t, dequantize_q3_K<dst_t>>(src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_Q4_K:
             get_rows_cuda_kq<32, dst_t, dequantize_q4_K<dst_t>>(src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_Q5_K:
             get_rows_cuda_kq<64, dst_t, dequantize_q5_K<dst_t>>(src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_Q6_K:
             get_rows_cuda_kq<64, dst_t, dequantize_q6_K<dst_t>>(src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_IQ2_XXS:
             get_rows_cuda_kq<32, dst_t, dequantize_iq2_xxs<dst_t>>(src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_IQ2_XS:
             get_rows_cuda_kq<32, dst_t, dequantize_iq2_xs<dst_t>>(src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_IQ2_S:
             get_rows_cuda_kq<32, dst_t, dequantize_iq2_s<dst_t>>(src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_IQ3_XXS:
             get_rows_cuda_kq<32, dst_t, dequantize_iq3_xxs<dst_t>>(src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_IQ3_S:
             get_rows_cuda_kq<32, dst_t, dequantize_iq3_s<dst_t>>(src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_IQ1_S:
             get_rows_cuda_kq<32, dst_t, dequantize_iq1_s<dst_t>>(src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_IQ1_M:
             get_rows_cuda_kq<32, dst_t, dequantize_iq1_m<dst_t>>(src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_IQ4_NL:
             // A row that is whole 32-value blocks but not whole QK_K super-blocks takes
             // the bounded path (qwen4exp's 160-wide PLE gather table).
             if (ne00 % QK_K == 0) {
                 get_rows_cuda_kq<32, dst_t, dequantize_iq4_nl<dst_t>>(src0_d, src1_d, dst_d,
-                    ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                    ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             } else {
                 get_rows_cuda_kq_n<32, dst_t, dequantize_iq4_nl_n<dst_t>, QK_K/QK4_NL>(src0_d, src1_d, dst_d,
                     ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream,
@@ -489,12 +535,12 @@ static void ggml_cuda_get_rows_switch_src0_type(
             break;
         case GGML_TYPE_IQ4_XS:
             get_rows_cuda_kq<32, dst_t, dequantize_iq4_xs<dst_t>>(src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             break;
         case GGML_TYPE_MXFP4:
             if (ne00 % QK_K == 0) {
                 get_rows_cuda_kq<32, dst_t, dequantize_mxfp4<dst_t>>(src0_d, src1_d, dst_d,
-                    ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                    ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, row_lo, n_rows);
             } else {
                 get_rows_cuda_kq_n<32, dst_t, dequantize_mxfp4_n<dst_t>, QK_K/QK_MXFP4>(src0_d, src1_d, dst_d,
                     ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream,
