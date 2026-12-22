@@ -9,6 +9,12 @@ on:
       - "v*"
       - "gfx906-*"
   workflow_dispatch:
+    inputs:
+      build_rpc_cuda:
+        description: "Build and push CUDA sm_120 ggml-rpc-server image"
+        required: false
+        type: boolean
+        default: true
 
 concurrency:
   group: build-gfx906-${{ github.ref }}
@@ -92,6 +98,7 @@ jobs:
 
   build-rpc-cuda:
     name: CUDA sm_120 ggml-rpc-server
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_rpc_cuda }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read

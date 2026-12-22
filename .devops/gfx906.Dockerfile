@@ -26,6 +26,7 @@ RUN HIPCXX="$(hipconfig -l)/clang" HIP_PATH="$(hipconfig -R)" \
       -DGGML_HIP_RCCL=ON \
       -DGGML_RPC=ON \
       -DGGML_RPC_RDMA=OFF \
+      -DGGML_NATIVE=OFF \
       -DLLAMA_OPENSSL=ON \
       -DLLAMA_BUILD_TESTS=OFF \
       -DAMDGPU_TARGETS=gfx906 \
