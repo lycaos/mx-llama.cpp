@@ -24,6 +24,8 @@ RUN HIPCXX="$(hipconfig -l)/clang" HIP_PATH="$(hipconfig -R)" \
       -DGGML_HIP=ON \
       -DGGML_HIP_GRAPHS=ON \
       -DGGML_HIP_RCCL=ON \
+      -DGGML_RPC=ON \
+      -DGGML_RPC_RDMA=OFF \
       -DLLAMA_OPENSSL=ON \
       -DLLAMA_BUILD_TESTS=OFF \
       -DAMDGPU_TARGETS=gfx906 \
